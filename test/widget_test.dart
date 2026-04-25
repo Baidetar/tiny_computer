@@ -1,30 +1,56 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:tiny_computer/main.dart';
+import 'package:tiny_computer/ui/widgets/layout_widgets.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  testWidgets('FakeLoadingStatus renders progress indicator', (WidgetTester tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: FakeLoadingStatus(),
+        ),
+      ),
+    );
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+  });
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
+  testWidgets('FakeLoadingStatus progress increases over time', (WidgetTester tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: FakeLoadingStatus(),
+        ),
+      ),
+    );
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    final LinearProgressIndicator before = tester.widget(find.byType(LinearProgressIndicator));
+    final double beforeValue = before.value ?? 0;
+
+    await tester.pump(const Duration(milliseconds: 600));
+
+    final LinearProgressIndicator after = tester.widget(find.byType(LinearProgressIndicator));
+    final double afterValue = after.value ?? 0;
+
+    expect(afterValue, greaterThan(beforeValue));
+  });
+
+  testWidgets('AspectRatioMax1To1 keeps child visible', (WidgetTester tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 300,
+            height: 200,
+            child: AspectRatioMax1To1(
+              child: Text('content'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('content'), findsOneWidget);
   });
 }

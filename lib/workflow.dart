@@ -44,6 +44,164 @@ import 'package:tiny_computer/l10n/app_localizations.dart';
 import 'package:avnc_flutter/avnc_flutter.dart';
 import 'package:x11_flutter/x11_flutter.dart';
 
+class AppSettings {
+  static const Map<String, Object> _defaults = {
+    'defaultContainer': 0,
+    'defaultAudioPort': 4718,
+    'autoLaunchVnc': true,
+    'lastDate': '1970-01-01',
+    'isTerminalWriteEnabled': false,
+    'isTerminalCommandsEnabled': false,
+    'termMaxLines': 4095,
+    'termFontScale': 1.0,
+    'isStickyKey': true,
+    'reinstallBootstrap': false,
+    'getifaddrsBridge': false,
+    'virgl': false,
+    'turnip': false,
+    'dri3': false,
+    'wakelock': false,
+    'isHidpiEnabled': false,
+    'isJpEnabled': false,
+    'useAvnc': true,
+    'avncResizeDesktop': true,
+    'avncScaleFactor': -0.5,
+    'useX11': false,
+    'defaultVirglCommand': '--use-egl-surfaceless --use-gles --socket-path=\$CONTAINER_DIR/tmp/.virgl_test',
+    'defaultVirglOpt': 'GALLIUM_DRIVER=virpipe',
+    'defaultTurnipOpt': 'MESA_LOADER_DRIVER_OVERRIDE=zink VK_ICD_FILENAMES=/home/tiny/.local/share/tiny/extra/freedreno_icd.aarch64.json TU_DEBUG=noconform',
+    'defaultHidpiOpt': 'GDK_SCALE=2 QT_FONT_DPI=192',
+  };
+
+  static dynamic get(String key) {
+    if (key == 'containersInfo') {
+      final List<String>? value = G.prefs.getStringList(key);
+      if (value == null) {
+        throw StateError('Missing required setting: containersInfo');
+      }
+      return value;
+    }
+
+    final Object? defaultValue = _defaults[key];
+    if (defaultValue == null) {
+      throw ArgumentError('Unknown setting key: $key');
+    }
+
+    if (!G.prefs.containsKey(key)) {
+      _setSync(key, defaultValue);
+      return defaultValue;
+    }
+
+    dynamic value;
+    if (defaultValue is bool) {
+      value = G.prefs.getBool(key)!;
+    } else if (defaultValue is int) {
+      value = G.prefs.getInt(key)!;
+    } else if (defaultValue is double) {
+      value = G.prefs.getDouble(key)!;
+    } else if (defaultValue is String) {
+      value = G.prefs.getString(key)!;
+    } else {
+      throw StateError('Unsupported setting type for key: $key');
+    }
+
+    if (key == 'avncScaleFactor') {
+      final double clamped = (value as double).clamp(-1.0, 1.0);
+      if (clamped != value) {
+        _setSync(key, clamped);
+      }
+      return clamped;
+    }
+
+    return value;
+  }
+
+  static void _setSync(String key, Object value) {
+    if (value is bool) {
+      G.prefs.setBool(key, value);
+      return;
+    }
+    if (value is int) {
+      G.prefs.setInt(key, value);
+      return;
+    }
+    if (value is double) {
+      G.prefs.setDouble(key, value);
+      return;
+    }
+    if (value is String) {
+      G.prefs.setString(key, value);
+      return;
+    }
+    throw StateError('Unsupported value type for key: $key');
+  }
+}
+
+class ContainerConfig {
+  static const String _defaultName = 'Debian Trixie';
+  static const String _defaultVnc = 'startnovnc &';
+  static const String _defaultVncUrl =
+      'http://localhost:36082/vnc.html?host=localhost&port=36082&autoconnect=true&resize=remote&password=12345678';
+  static const String _defaultVncUri =
+      'vnc://127.0.0.1:5904?VncPassword=12345678&SecurityType=2';
+
+  final Map<String, dynamic> _props;
+
+  ContainerConfig._(this._props);
+
+  factory ContainerConfig.fromJsonString(String jsonString) {
+    return ContainerConfig._(Map<String, dynamic>.from(jsonDecode(jsonString) as Map));
+  }
+
+  factory ContainerConfig.defaultForLocale(bool isZh) {
+    return ContainerConfig._({
+      'name': _defaultName,
+      'boot': Workflow.defaultBootForLocale(isZh),
+      'vnc': _defaultVnc,
+      'vncUrl': _defaultVncUrl,
+      'vncUri': _defaultVncUri,
+      'commands': _deepCopy(Workflow.defaultCommandsForLocale(isZh)),
+    });
+  }
+
+  static dynamic defaultProp(String key) {
+    switch (key) {
+      case 'name':
+        return _defaultName;
+      case 'boot':
+        return D.boot;
+      case 'vnc':
+        return _defaultVnc;
+      case 'vncUrl':
+        return _defaultVncUrl;
+      case 'vncUri':
+        return _defaultVncUri;
+      case 'commands':
+        return _deepCopy(D.commands);
+      default:
+        throw ArgumentError('Unknown container property key: $key');
+    }
+  }
+
+  bool containsKey(String key) => _props.containsKey(key);
+
+  dynamic getProp(String key) => _props[key];
+
+  void setProp(String key, dynamic value) {
+    _props[key] = value;
+  }
+
+  void addProp(String key, dynamic value) {
+    _props.putIfAbsent(key, () => value);
+  }
+
+  String toJsonString() => jsonEncode(_props);
+
+  static dynamic _deepCopy(dynamic value) {
+    return jsonDecode(jsonEncode(value));
+  }
+}
+
 class Util {
 
   static Future<void> copyAsset(String src, String dst) async {
@@ -98,37 +256,8 @@ class Util {
   //String[] containersInfo: 所有容器信息(json)
   //{name, boot:"\$DATA_DIR/bin/proot ...", vnc:"startnovnc", vncUrl:"...", commands:[{name:"更新和升级", command:"apt update -y && apt upgrade -y"},
   // bind:[{name:"U盘", src:"/storage/xxxx", dst:"/media/meow"}]...]}
-  //TODO: 这么写还是不对劲，有空改成类试试？
   static dynamic getGlobal(String key) {
-    bool b = G.prefs.containsKey(key);
-    switch (key) {
-      case "defaultContainer" : return b ? G.prefs.getInt(key)! : (value){G.prefs.setInt(key, value); return value;}(0);
-      case "defaultAudioPort" : return b ? G.prefs.getInt(key)! : (value){G.prefs.setInt(key, value); return value;}(4718);
-      case "autoLaunchVnc" : return b ? G.prefs.getBool(key)! : (value){G.prefs.setBool(key, value); return value;}(true);
-      case "lastDate" : return b ? G.prefs.getString(key)! : (value){G.prefs.setString(key, value); return value;}("1970-01-01");
-      case "isTerminalWriteEnabled" : return b ? G.prefs.getBool(key)! : (value){G.prefs.setBool(key, value); return value;}(false);
-      case "isTerminalCommandsEnabled" : return b ? G.prefs.getBool(key)! : (value){G.prefs.setBool(key, value); return value;}(false);
-      case "termMaxLines" : return b ? G.prefs.getInt(key)! : (value){G.prefs.setInt(key, value); return value;}(4095);
-      case "termFontScale" : return b ? G.prefs.getDouble(key)! : (value){G.prefs.setDouble(key, value); return value;}(1.0);
-      case "isStickyKey" : return b ? G.prefs.getBool(key)! : (value){G.prefs.setBool(key, value); return value;}(true);
-      case "reinstallBootstrap" : return b ? G.prefs.getBool(key)! : (value){G.prefs.setBool(key, value); return value;}(false);
-      case "getifaddrsBridge" : return b ? G.prefs.getBool(key)! : (value){G.prefs.setBool(key, value); return value;}(false);
-      case "virgl" : return b ? G.prefs.getBool(key)! : (value){G.prefs.setBool(key, value); return value;}(false);
-      case "turnip" : return b ? G.prefs.getBool(key)! : (value){G.prefs.setBool(key, value); return value;}(false);
-      case "dri3" : return b ? G.prefs.getBool(key)! : (value){G.prefs.setBool(key, value); return value;}(false);
-      case "wakelock" : return b ? G.prefs.getBool(key)! : (value){G.prefs.setBool(key, value); return value;}(false);
-      case "isHidpiEnabled" : return b ? G.prefs.getBool(key)! : (value){G.prefs.setBool(key, value); return value;}(false);
-      case "isJpEnabled" : return b ? G.prefs.getBool(key)! : (value){G.prefs.setBool(key, value); return value;}(false);
-      case "useAvnc" : return b ? G.prefs.getBool(key)! : (value){G.prefs.setBool(key, value); return value;}(true);
-      case "avncResizeDesktop" : return b ? G.prefs.getBool(key)! : (value){G.prefs.setBool(key, value); return value;}(true);
-      case "avncScaleFactor" : return b ? G.prefs.getDouble(key)!.clamp(-1.0, 1.0) : (value){G.prefs.setDouble(key, value); return value;}(-0.5);
-      case "useX11" : return b ? G.prefs.getBool(key)! : (value){G.prefs.setBool(key, value); return value;}(false);
-      case "defaultVirglCommand" : return b ? G.prefs.getString(key)! : (value){G.prefs.setString(key, value); return value;}("--use-egl-surfaceless --use-gles --socket-path=\$CONTAINER_DIR/tmp/.virgl_test");
-      case "defaultVirglOpt" : return b ? G.prefs.getString(key)! : (value){G.prefs.setString(key, value); return value;}("GALLIUM_DRIVER=virpipe");
-      case "defaultTurnipOpt" : return b ? G.prefs.getString(key)! : (value){G.prefs.setString(key, value); return value;}("MESA_LOADER_DRIVER_OVERRIDE=zink VK_ICD_FILENAMES=/home/tiny/.local/share/tiny/extra/freedreno_icd.aarch64.json TU_DEBUG=noconform");
-      case "defaultHidpiOpt" : return b ? G.prefs.getString(key)! : (value){G.prefs.setString(key, value); return value;}("GDK_SCALE=2 QT_FONT_DPI=192");
-      case "containersInfo" : return G.prefs.getStringList(key)!;
-    }
+    return AppSettings.get(key);
   }
 
 //     await G.prefs.setStringList("containersInfo", ["""{
@@ -140,41 +269,40 @@ class Util {
 // }"""]);
 // case "lastDate" : return b ? G.prefs.getString(key)! : (value){G.prefs.setString(key, value); return value;}("1970-01-01");
 
+  static ContainerConfig _currentContainerConfig() {
+    final List<String> configs = List<String>.from(Util.getGlobal('containersInfo'));
+    return ContainerConfig.fromJsonString(configs[G.currentContainer]);
+  }
+
+  static Future<void> _saveCurrentContainerConfig(ContainerConfig config) async {
+    final List<String> configs = List<String>.from(Util.getGlobal('containersInfo'));
+    configs[G.currentContainer] = config.toJsonString();
+    await G.prefs.setStringList('containersInfo', configs);
+  }
+
   static dynamic getCurrentProp(String key) {
-    dynamic m = jsonDecode(Util.getGlobal("containersInfo")[G.currentContainer]);
-    if (m.containsKey(key)) {
-      return m[key];
+    final ContainerConfig config = _currentContainerConfig();
+    if (config.containsKey(key)) {
+      return config.getProp(key);
     }
-    switch (key) {
-      case "name" : return (value){addCurrentProp(key, value); return value;}("Debian Trixie");
-      case "boot" : return (value){addCurrentProp(key, value); return value;}(D.boot);
-      case "vnc" : return (value){addCurrentProp(key, value); return value;}("startnovnc &");
-      case "vncUrl" : return (value){addCurrentProp(key, value); return value;}("http://localhost:36082/vnc.html?host=localhost&port=36082&autoconnect=true&resize=remote&password=12345678");
-      case "vncUri" : return (value){addCurrentProp(key, value); return value;}("vnc://127.0.0.1:5904?VncPassword=12345678&SecurityType=2");
-      case "commands" : return (value){addCurrentProp(key, value); return value;}(jsonDecode(jsonEncode(D.commands)));
-    }
+
+    final dynamic defaultValue = ContainerConfig.defaultProp(key);
+    unawaited(addCurrentProp(key, defaultValue));
+    return defaultValue;
   }
 
   //用来设置name, boot, vnc, vncUrl等
   static Future<void> setCurrentProp(String key, dynamic value) async {
-    await G.prefs.setStringList("containersInfo",
-      Util.getGlobal("containersInfo")..setAll(G.currentContainer,
-        [jsonEncode((jsonDecode(
-          Util.getGlobal("containersInfo")[G.currentContainer]
-        ))..update(key, (v) => value))]
-      )
-    );
+    final ContainerConfig config = _currentContainerConfig();
+    config.setProp(key, value);
+    await _saveCurrentContainerConfig(config);
   }
 
   //用来添加不存在的key等
   static Future<void> addCurrentProp(String key, dynamic value) async {
-    await G.prefs.setStringList("containersInfo",
-      Util.getGlobal("containersInfo")..setAll(G.currentContainer,
-        [jsonEncode((jsonDecode(
-          Util.getGlobal("containersInfo")[G.currentContainer]
-        ))..addAll({key : value}))]
-      )
-    );
+    final ContainerConfig config = _currentContainerConfig();
+    config.addProp(key, value);
+    await _saveCurrentContainerConfig(config);
   }
 
   //限定字符串在min和max之间, 给文本框的validator
@@ -533,6 +661,25 @@ class G {
 
 class Workflow {
 
+  static String defaultBootForLocale(bool isZh) {
+    if (isZh) {
+      return D.boot;
+    }
+    return D.boot
+      .replaceFirst('LANG=zh_CN.UTF-8', 'LANG=en_US.UTF-8')
+      .replaceFirst('公共', 'Public')
+      .replaceFirst('图片', 'Pictures')
+      .replaceFirst('音乐', 'Music')
+      .replaceFirst('视频', 'Videos')
+      .replaceFirst('下载', 'Downloads')
+      .replaceFirst('文档', 'Documents')
+      .replaceFirst('照片', 'Photos');
+  }
+
+  static dynamic defaultCommandsForLocale(bool isZh) {
+    return isZh ? D.commands : D.commands4En;
+  }
+
   static Future<void> grantPermissions() async {
     Permission.storage.request();
     //Permission.manageExternalStorage.request();
@@ -602,11 +749,15 @@ chmod 1777 tmp
 
   //初次启动要做的事情
   static Future<void> initForFirstTime() async {
+    final BuildContext context = G.homePageStateContext;
+    final AppLocalizations l10n = AppLocalizations.of(context)!;
+    final bool isZh = Localizations.localeOf(context).languageCode == 'zh';
+
     //首先设置bootstrap
-    G.updateText.value = AppLocalizations.of(G.homePageStateContext)!.installingBootPackage;
+    G.updateText.value = l10n.installingBootPackage;
     await setupBootstrap();
     
-    G.updateText.value = AppLocalizations.of(G.homePageStateContext)!.copyingContainerSystem;
+    G.updateText.value = l10n.copyingContainerSystem;
     //存放容器的文件夹0和存放硬链接的文件夹.l2s
     Util.createDirFromString("${G.dataPath}/containers/0/.l2s");
     //这个是容器rootfs，被split命令分成了xa*，放在assets里
@@ -622,7 +773,7 @@ chmod 1777 tmp
       await Util.copyAsset("assets/$name", "${G.dataPath}/$name");
     }
     //-J
-    G.updateText.value = AppLocalizations.of(G.homePageStateContext)!.installingContainerSystem;
+    G.updateText.value = l10n.installingContainerSystem;
     await Util.execute(
 """
 export DATA_DIR=${G.dataPath}
@@ -652,22 +803,22 @@ cat tmp3 | while read -r group_name group_id; do
 	fi
 done
 \$DATA_DIR/bin/busybox rm -rf xa* tmp1 tmp2 tmp3
-${Localizations.localeOf(G.homePageStateContext).languageCode == 'zh' ? "" : "echo 'LANG=en_US.UTF-8' > \$CONTAINER_DIR/usr/local/etc/tmoe-linux/locale.txt"}
+${isZh ? "" : "echo 'LANG=en_US.UTF-8' > \$CONTAINER_DIR/usr/local/etc/tmoe-linux/locale.txt"}
 """);
     //一些数据初始化
     //$DATA_DIR是数据文件夹, $CONTAINER_DIR是容器根目录
     //Termux:X11的启动命令并不在这里面，而是写死了。这下成💩山代码了:P
-    await G.prefs.setStringList("containersInfo", ["""{
-"name":"Debian Trixie",
-"boot":"${Localizations.localeOf(G.homePageStateContext).languageCode == 'zh' ? D.boot : D.boot.replaceFirst('LANG=zh_CN.UTF-8', 'LANG=en_US.UTF-8').replaceFirst('公共', 'Public').replaceFirst('图片', 'Pictures').replaceFirst('音乐', 'Music').replaceFirst('视频', 'Videos').replaceFirst('下载', 'Downloads').replaceFirst('文档', 'Documents').replaceFirst('照片', 'Photos')}",
-"vnc":"startnovnc &",
-"vncUrl":"http://localhost:36082/vnc.html?host=localhost&port=36082&autoconnect=true&resize=remote&password=12345678",
-"commands":${jsonEncode(Localizations.localeOf(G.homePageStateContext).languageCode == 'zh' ? D.commands : D.commands4En)}
-}"""]);
-    G.updateText.value = AppLocalizations.of(G.homePageStateContext)!.installationComplete;
+    await G.prefs.setStringList(
+      "containersInfo",
+      [ContainerConfig.defaultForLocale(isZh).toJsonString()],
+    );
+    G.updateText.value = l10n.installationComplete;
   }
 
   static Future<void> initData() async {
+    final BuildContext context = G.homePageStateContext;
+    final AppLocalizations l10n = AppLocalizations.of(context)!;
+    final bool isZh = Localizations.localeOf(context).languageCode == 'zh';
 
     G.dataPath = (await getApplicationSupportDirectory()).path;
 
@@ -686,9 +837,9 @@ ${Localizations.localeOf(G.homePageStateContext).languageCode == 'zh' ? "" : "ec
       final s = WidgetsBinding.instance.platformDispatcher.views.first.physicalSize;
       final String w = (max(s.width, s.height) * 0.75).round().toString();
       final String h = (min(s.width, s.height) * 0.75).round().toString();
-      G.postCommand = """sed -i -E "s@(geometry)=.*@\\1=${w}x${h}@" /etc/tigervnc/vncserver-config-tmoe
-sed -i -E "s@^(VNC_RESOLUTION)=.*@\\1=${w}x${h}@" \$(command -v startvnc)""";
-      if (Localizations.localeOf(G.homePageStateContext).languageCode != 'zh') {
+      G.postCommand = """sed -i -E "s@(geometry)=.*@\\1=${w}x$h@" /etc/tigervnc/vncserver-config-tmoe
+sed -i -E "s@^(VNC_RESOLUTION)=.*@\\1=${w}x$h@" \$(command -v startvnc)""";
+      if (!isZh) {
         G.postCommand += "\nlocaledef -c -i en_US -f UTF-8 en_US.UTF-8";
         // For English users, assume they need to enable terminal write
         await G.prefs.setBool("isTerminalWriteEnabled", true);
@@ -702,7 +853,7 @@ sed -i -E "s@^(VNC_RESOLUTION)=.*@\\1=${w}x${h}@" \$(command -v startvnc)""";
 
     //是否需要重新安装引导包?
     if (Util.getGlobal("reinstallBootstrap")) {
-      G.updateText.value = AppLocalizations.of(G.homePageStateContext)!.reinstallingBootPackage;
+      G.updateText.value = l10n.reinstallingBootPackage;
       await setupBootstrap();
       G.prefs.setBool("reinstallBootstrap", false);
     }
